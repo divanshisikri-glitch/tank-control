@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Tank Control</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0c0e10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tank Control">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  :root {
+    --bg: #0c0e10;
+    --panel: #16191c;
+    --line: #2a2f34;
+    --accent: #ff5a2e;
+    --accent-dim: #7a2d18;
+    --text: #eceeef;
+    --text-dim: #8b9198;
+    --ok: #3ecf7e;
+    --danger: #e6484a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, Roboto, "Segoe UI", sans-serif;
+    overflow: hidden; overscroll-behavior: none;
+  }
+  #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+
+  /* Top bar */
+  #topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  #status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex-shrink: 0; }
+  #dot.connected { background: var(--ok); }
+  #connectBtn {
+    background: var(--accent); color: #fff; border: none; border-radius: 8px;
+    padding: 9px 16px; font-size: 14px; font-weight: 600; font-family: inherit;
+  }
+  #connectBtn:active { background: var(--accent-dim); }
+  #connectBtn.connected { background: var(--panel); color: var(--danger); border: 1px solid var(--danger); }
+
+  /* Controls */
+  #controls {
+    flex: 1; display: flex; gap: 2px; min-height: 0;
+    padding: 10px; padding-top: 6px; gap: 10px;
+  }
+  .side {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    background: var(--panel); border-radius: 16px; border: 1px solid var(--line);
+    padding: 14px 0; position: relative;
+  }
+  .side-label {
+    font-size: 12px; letter-spacing: 0.08em; color: var(--text-dim);
+    text-transform: uppercase; margin-bottom: 10px; font-weight: 600;
+  }
+  .track {
+    position: relative; width: 74px; flex: 1; border-radius: 37px;
+    background: linear-gradient(180deg, rgba(230,72,74,0.12), rgba(255,255,255,0.02) 48%, rgba(62,207,126,0.12));
+    border: 1px solid var(--line); touch-action: none;
+  }
+  .center-line {
+    position: absolute; left: 8px; right: 8px; top: 50%; height: 1px;
+    background: var(--line); transform: translateY(-0.5px);
+  }
+  .fill {
+    position: absolute; left: 6px; right: 6px; width: auto;
+    border-radius: 30px; background: var(--accent-dim); opacity: 0.55;
+    top: 50%; height: 0;
+  }
+  .handle {
+    position: absolute; left: 6px; right: 6px; height: 56px;
+    top: 50%; margin-top: -28px;
+    background: var(--accent); border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px; font-weight: 700; color: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    transition: background 0.1s;
+  }
+  .handle.dragging { background: #ff7a52; }
+  .value-readout {
+    margin-top: 10px; font-size: 13px; color: var(--text-dim);
+    font-variant-numeric: tabular-nums; min-height: 18px;
+  }
+
+  #footer {
+    flex-shrink: 0; padding: 8px 14px 14px; text-align: center;
+    font-size: 12px; color: var(--text-dim);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="status">
+      <div id="dot"></div>
+      <span id="statusText">Not connected</span>
+    </div>
+    <button id="connectBtn">Connect</button>
+  </div>
+
+  <div id="controls">
+    <div class="side">
+      <div class="side-label">Left</div>
+      <div class="track" id="trackL">
+        <div class="center-line"></div>
+        <div class="fill" id="fillL"></div>
+        <div class="handle" id="handleL">0</div>
+      </div>
+      <div class="value-readout" id="readoutL">stopped</div>
+    </div>
+    <div class="side">
+      <div class="side-label">Right</div>
+      <div class="track" id="trackR">
+        <div class="center-line"></div>
+        <div class="fill" id="fillR"></div>
+        <div class="handle" id="handleR">0</div>
+      </div>
+      <div class="value-readout" id="readoutR">stopped</div>
+    </div>
+  </div>
+
+  <div id="footer">Drag up to go forward, down to reverse. Release to stop.</div>
+</div>
+
+<script>
+// ====== CONFIGURE THESE TO MATCH YOUR ESP32 FIRMWARE ======
+const SERVICE_UUID = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+const CHARACTERISTIC_UUID = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+const DEVICE_NAME_PREFIX = 'RoboCar'; // must match the name you set in BLE firmware
+// ============================================================
+
+let device = null;
+let characteristic = null;
+let isConnected = false;
+
+const statusText = document.getElementById('statusText');
+const dot = document.getElementById('dot');
+const connectBtn = document.getElementById('connectBtn');
+
+function setConnected(connected) {
+  isConnected = connected;
+  dot.classList.toggle('connected', connected);
+  connectBtn.classList.toggle('connected', connected);
+  connectBtn.textContent = connected ? 'Disconnect' : 'Connect';
+  statusText.textContent = connected ? 'Connected' : 'Not connected';
+  if (!connected) {
+    // Safety: zero out UI and stop sending
+    setSliderValue('L', 0, true);
+    setSliderValue('R', 0, true);
+  }
+}
+
+async function connectBLE() {
+  try {
+    statusText.textContent = 'Scanning...';
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: DEVICE_NAME_PREFIX }],
+      optionalServices: [SERVICE_UUID]
+    });
+
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+
+    statusText.textContent = 'Connecting...';
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE_UUID);
+    characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+    setConnected(true);
+  } catch (err) {
+    console.error(err);
+    statusText.textContent = 'Connection failed';
+    setTimeout(() => { if (!isConnected) statusText.textContent = 'Not connected'; }, 2000);
+  }
+}
+
+function onDisconnected() {
+  setConnected(false);
+  characteristic = null;
+}
+
+async function disconnectBLE() {
+  if (device && device.gatt.connected) {
+    device.gatt.disconnect();
+  }
+  setConnected(false);
+}
+
+connectBtn.addEventListener('click', () => {
+  if (isConnected) {
+    disconnectBLE();
+  } else {
+    connectBLE();
+  }
+});
+
+// ====== Slider logic ======
+let speeds = { L: 0, R: 0 };
+let lastSent = { L: null, R: null };
+const SEND_INTERVAL_MS = 100; // ~10 updates/sec, throttled
+
+function setupSlider(side, trackId, handleId, fillId, readoutId) {
+  const track = document.getElementById(trackId);
+  const handle = document.getElementById(handleId);
+  const fill = document.getElementById(fillId);
+  const readout = document.getElementById(readoutId);
+  let dragging = false;
+  let trackRect = null;
+
+  function updateVisual(speed) {
+    const half = trackRect.height / 2;
+    const px = -(speed / 100) * (half - 30); // 30 = half handle height, keep within bounds
+    handle.style.top = `calc(50% + ${px}px)`;
+
+    if (speed >= 0) {
+      fill.style.top = `calc(50% - ${(speed / 100) * half}px)`;
+      fill.style.height = `${(speed / 100) * half}px`;
+    } else {
+      fill.style.top = '50%';
+      fill.style.height = `${(-speed / 100) * half}px`;
+    }
+
+    handle.textContent = speed;
+    if (speed > 4) readout.textContent = `forward ${speed}%`;
+    else if (speed < -4) readout.textContent = `reverse ${Math.abs(speed)}%`;
+    else readout.textContent = 'stopped';
+  }
+
+  function speedFromClientY(clientY) {
+    const relY = clientY - trackRect.top; // 0 at top, height at bottom
+    const half = trackRect.height / 2;
+    const usable = half - 30;
+    let offset = half - relY; // positive = above center = forward
+    offset = Math.max(-usable, Math.min(usable, offset));
+    const speed = Math.round((offset / usable) * 100);
+    return speed;
+  }
+
+  function handleStart(clientY) {
+    dragging = true;
+    trackRect = track.getBoundingClientRect();
+    handle.classList.add('dragging');
+    handleMove(clientY);
+  }
+
+  function handleMove(clientY) {
+    if (!dragging) return;
+    const speed = speedFromClientY(clientY);
+    setSliderValue(side, speed, false);
+  }
+
+  function handleEnd() {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    setSliderValue(side, 0, true); // spring back to stop
+  }
+
+  track.addEventListener('touchstart', (e) => { e.preventDefault(); handleStart(e.touches[0].clientY); }, { passive: false });
+  track.addEventListener('touchmove', (e) => { e.preventDefault(); handleMove(e.touches[0].clientY); }, { passive: false });
+  track.addEventListener('touchend', (e) => { e.preventDefault(); handleEnd(); }, { passive: false });
+  track.addEventListener('touchcancel', (e) => { e.preventDefault(); handleEnd(); }, { passive: false });
+
+  // Mouse support for desktop testing
+  track.addEventListener('mousedown', (e) => { handleStart(e.clientY); });
+  window.addEventListener('mousemove', (e) => { if (dragging) handleMove(e.clientY); });
+  window.addEventListener('mouseup', () => handleEnd());
+
+  window._sliderUpdaters = window._sliderUpdaters || {};
+  window._sliderUpdaters[side] = updateVisual;
+
+  // Initial paint once layout is ready
+  requestAnimationFrame(() => {
+    trackRect = track.getBoundingClientRect();
+    updateVisual(0);
+  });
+}
+
+function setSliderValue(side, speed, forceSend) {
+  speeds[side] = speed;
+  if (window._sliderUpdaters && window._sliderUpdaters[side]) {
+    window._sliderUpdaters[side](speed);
+  }
+  if (forceSend) sendSpeeds(true);
+}
+
+setupSlider('L', 'trackL', 'handleL', 'fillL', 'readoutL');
+setupSlider('R', 'trackR', 'handleR', 'fillR', 'readoutR');
+
+// ====== BLE send, throttled ======
+setInterval(() => sendSpeeds(false), SEND_INTERVAL_MS);
+
+async function sendSpeeds(force) {
+  if (!isConnected || !characteristic) return;
+  if (!force && speeds.L === lastSent.L && speeds.R === lastSent.R) return;
+
+  const buf = new Int8Array([speeds.L, speeds.R]);
+  try {
+    await characteristic.writeValueWithoutResponse(buf);
+    lastSent.L = speeds.L;
+    lastSent.R = speeds.R;
+  } catch (err) {
+    console.error('BLE write failed', err);
+  }
+}
+
+// Safety: if the tab is hidden/backgrounded, stop the car
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    speeds.L = 0; speeds.R = 0;
+    sendSpeeds(true);
+  }
+});
+
+// Register service worker for installability / offline app shell
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(err => console.error('SW registration failed', err));
+  });
+}
+</script>
+</body>
+</html>
